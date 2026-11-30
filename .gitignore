@@ -26,3 +26,4 @@ __pycache__/
 .DS_Store
 *.log
 docs/Sprint1_Brief_Place_LaurierV1.pdf
+notebooks/00_student_template.ipynb

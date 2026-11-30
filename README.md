@@ -37,7 +37,6 @@ and customer satisfaction.
 | File | Description |
 |---|---|
 | notebooks/eda_place_laurier.ipynb | Completed analysis |
-| notebooks/00_student_template.ipynb | Original template |
 | sql/eda_queries.sql | Five original SQL queries |
 | sql/schema.sql | PostgreSQL schema |
 | src/data_access.py | CSV and PostgreSQL access |

@@ -27,3 +27,7 @@ __pycache__/
 *.log
 docs/Sprint1_Brief_Place_LaurierV1.pdf
 notebooks/00_student_template.ipynb
+
+# Local AI development tools
+.agents/
+.claude/

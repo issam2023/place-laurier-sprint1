@@ -1,0 +1,14 @@
+.git
+.env
+.env.*
+data/
+notebooks/
+tests/
+.agents/
+.claude/
+.streamlit/secrets.toml
+**/__pycache__/
+**/*.backup
+**/*.pyc
+*.pdf
+*.log

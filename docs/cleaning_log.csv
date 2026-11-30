@@ -1,0 +1,18 @@
+table,issue,rows,action
+orders,exact duplicates,300,drop exact duplicates
+order_items,exact duplicates,499,drop exact duplicates
+order_items,placeholder price,25,replace with catalogue price; approximation
+order_items,nonpositive quantity,40,exclude lines
+order_items,negative freight,30,absolute value; assumed sign error
+orders,delivery before shipment,50,invalidate delivery timestamp
+order_items,orphan order reference,0,exclude orphan rows
+payments,orphan order reference,0,exclude orphan rows
+reviews,orphan order reference,0,exclude orphan rows
+order_items,orphan product_id,0,exclude orphan lines
+order_items,orphan seller_id,0,exclude orphan lines
+orders,no valid items,23,retain order; value unknown
+orders,no payment,150,retain and flag
+reviews,review on failed order,60,exclude from product satisfaction
+products,label variants,125,standardize spelling
+customers,label variants,1380,standardize spelling
+customers,missing postal FSA,800,retain unknown; no imputation

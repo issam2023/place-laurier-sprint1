@@ -1,0 +1,28 @@
+# Credentials
+.env
+.env.*
+!.env.example
+
+# Private data
+data/
+tests/ground_truth/
+
+# Instructor materials
+README.instructor.md
+src/make_data.py
+notebooks/01_solution_*.ipynb
+tools/
+docs/Sprint1_Brief_Place_Laurier.docx
+
+# Backups
+*.ipynb.*
+*.backup
+.ipynb_checkpoints/
+
+# Python and system files
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
+*.log
+docs/Sprint1_Brief_Place_LaurierV1.pdf

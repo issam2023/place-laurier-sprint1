@@ -1,10 +1,3 @@
-"""
-Streamlit dashboard starter — Place Laurier due diligence (stretch goal).
-
-Run locally:   streamlit run app/dashboard.py
-Reads the raw tables through src.data_access (Neon if DATABASE_URL is set, else CSV),
-applies the minimum cleaning, and shows five board-level views. Extend it with your own.
-"""
 from __future__ import annotations
 
 import sys
@@ -18,7 +11,7 @@ import streamlit as st
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from src.data_access import load_tables  # noqa: E402
+from sqlalchemy import create_engine, text
 
 st.set_page_config(page_title="Place Laurier — due diligence", layout="wide")
 
@@ -40,32 +33,6 @@ if not st.session_state.get("authenticated", False):
             else:
                 st.error("Incorrect password.")
     st.stop()
-
-
-
-@st.cache_resource(show_spinner="Loading tables…")
-def build_facts():
-    T = load_tables()
-    o = T["orders"].drop_duplicates(); it = T["order_items"].drop_duplicates(); c = T["customers"]; p = T["products"]; r = T["reviews"].drop_duplicates()
-    it = it[(it["quantity"] > 0)].copy(); it["freight_value"] = it["freight_value"].abs()
-    it = it.merge(p[["product_id", "list_price"]], on="product_id", how="left")
-    it.loc[it["unit_price"] >= 99999, "unit_price"] = it["list_price"]
-    it["line"] = it["unit_price"] * it["quantity"]
-    agg = it.groupby("order_id").agg(items_value=("line", "sum"), freight=("freight_value", "sum"))
-    agg["order_value"] = agg["items_value"] + agg["freight"]
-    rev = r.sort_values("review_ts").groupby("order_id")["review_score"].last()
-    F = o.merge(c[["customer_id", "region"]], on="customer_id").merge(agg, on="order_id", how="left").merge(rev, on="order_id", how="left")
-    bad = F["delivered_ts"].notna() & F["shipped_ts"].notna() & (F["delivered_ts"] < F["shipped_ts"]); F.loc[bad, "delivered_ts"] = pd.NaT
-    F["is_sale"] = ~F["order_status"].isin(["canceled", "unavailable"])
-    F["month"] = F["order_purchase_ts"].dt.to_period("M").dt.to_timestamp()
-    F["delivery_days"] = (F["delivered_ts"] - F["order_purchase_ts"]).dt.total_seconds() / 86400
-    F["is_late"] = F["delivered_ts"].dt.normalize() > F["estimated_delivery_date"]
-    items = it[["order_id", "seller_id"]].copy()
-    items["line_value"] = it["line"] + it["freight_value"]
-    pay = T["payments"].drop_duplicates()[
-        ["order_id", "payment_type", "payment_value"]
-    ].copy()
-    return F, items, pay
 
 
 
@@ -108,8 +75,6 @@ h1, h2, h3 {
 </style>
 """, unsafe_allow_html=True)
 
-F, items, pay = build_facts()
-
 st.markdown("""
 <div class="hero">
 <h1>PLACE LAURIER</h1>
@@ -119,324 +84,137 @@ st.markdown("""
 </div>
 """, unsafe_allow_html=True)
 
-# AI-assisted filter controls
-def reset_filters():
-    st.session_state["region_filter"] = []
-    st.session_state["channel_filter"] = []
-    st.session_state["year_filter"] = [2024, 2025]
+# AI-generated aggregate-only dashboard migration.
+@st.cache_resource
+def connection():
+    return create_engine(os.environ["DATABASE_URL"], pool_pre_ping=True)
 
-st.sidebar.title("Analysis controls")
-st.sidebar.button(
-    "Reset all filters",
-    on_click=reset_filters,
-    width="stretch"
-)
-st.sidebar.caption("Filter the marketplace performance")
+@st.cache_data(ttl=300, show_spinner="Loading aggregate results…")
+def report(dim, val):
+    with connection().connect() as conn:
+        if conn.execute(text("SELECT current_user")).scalar() != "laurier_dashboard":
+            raise RuntimeError("Restricted role required")
+        return conn.execute(text("SELECT laurier_analytics.dashboard_report(:d,:v)"), {"d":dim,"v":val}).scalar()
 
-regions = st.sidebar.multiselect(
-    "Regions", sorted(F["region"].dropna().unique()), key="region_filter"
-)
-
-channels = st.sidebar.multiselect(
-    "Sales channels", sorted(F["channel"].dropna().unique()), key="channel_filter"
-)
-
-years = st.sidebar.multiselect(
-    "Years", [2024, 2025], default=[2024, 2025], key="year_filter"
-)
-
-X = F
-
-if regions:
-    X = X[X["region"].isin(regions)]
-if channels:
-    X = X[X["channel"].isin(channels)]
-
-X = X[X["order_purchase_ts"].dt.year.isin(years)]
-
-S = X[X["is_sale"] & X["order_value"].notna()]
-D = X[
-    X["is_sale"]
-    & X["delivered_ts"].notna()
-    & X["estimated_delivery_date"].notna()
-    & X["delivery_days"].notna()
-]
-
-if X.empty:
-    st.warning("No orders match the selected filters.")
+try:
+    full = report("All", "All")
+    st.sidebar.title("Analysis controls")
+    def reset():
+        st.session_state["dimension"] = "All"
+    st.sidebar.button("Reset all filters", on_click=reset)
+    dim = st.sidebar.selectbox("Filter by", ["All","Region","Channel","Year"], key="dimension")
+    val = "All" if dim == "All" else st.sidebar.selectbox(dim, sorted({r["value"] for r in full["options"] if r["dimension"]==dim and r["value"] is not None}), key="value_"+dim)
+    data = full if dim == "All" else report(dim,val)
+except Exception:
+    st.error("Aggregate database connection unavailable.")
     st.stop()
-
-gmv = S["order_value"].sum()
-ontime = 100 * (1 - D["is_late"].mean())
-
-k1, k2, k3, k4, k5 = st.columns(5)
-
-k1.metric("Gross Merchandise Value", f"${gmv/1e6:.2f}M")
-k2.metric("Valid Sales Orders", f"{len(S):,}")
-k3.metric("Average Order Value", f"${S['order_value'].mean():,.2f}")
-k4.metric("On-Time Delivery", f"{ontime:.1f}%")
-k5.metric("Average Review", f"{D['review_score'].mean():.2f}/5")
-
+if not data:
+    st.warning("No reportable data for this selection.")
+    st.stop()
+st.sidebar.caption("One filter dimension at a time. Small groups are suppressed; totals may differ.")
+def frame(key):
+    return pd.DataFrame(data[key])
+def one(key):
+    return data[key][0] if data[key] else {}
+def fmt(v, pattern):
+    return format(v,pattern) if v is not None else "Suppressed / unavailable"
+def metric(col,label,key,field,pattern, prefix="",suffix=""):
+    v=one(key).get(field)
+    if field == "gmv" and v is not None:
+        col.metric(label, f"${v/1e6:.2f}M")
+    else:
+        col.metric(label, prefix+fmt(v,pattern)+suffix if v is not None else fmt(v,pattern))
+def chart(key,index,field,color,kind="bar",horizontal=False):
+    f=frame(key)
+    if f.empty:
+        st.caption("No reportable groups.")
+        return
+    series=f.set_index(index)[field]
+    if kind=="area": st.area_chart(series,color=color)
+    else: st.bar_chart(series,color=color,horizontal=horizontal)
+k=st.columns(5)
+for col,label,field,pattern,prefix,suffix in zip(k,["Gross Merchandise Value","Valid Sales Orders","Average Order Value","On-Time Delivery","Average Review"],["gmv","valid_sales","aov","ontime","review"],[",.2f",",d",",.2f",".1f",".2f"],["$","","$","",""],["","","","%","/5"]):
+    metric(col,label,"kpi",field,pattern,prefix,suffix)
 st.divider()
-
-overview, customers, sellers, logistics, payments, risk, strategy = st.tabs([
-    "Executive Overview",
-    "Customer Intelligence",
-    "Seller Intelligence",
-    "Logistics & Quality",
-    "Payments & BNPL",
-    "Investment Risks",
-    "Strategic Recommendations"
-])
-
+overview, customers, sellers, logistics, payments, risk, strategy = st.tabs(["Executive Overview","Customer Intelligence","Seller Intelligence","Logistics & Quality","Payments & BNPL","Investment Risks","Strategic Recommendations"])
 with overview:
     st.subheader("Marketplace Growth")
-
-    a, b = st.columns(2)
-
+    a,b=st.columns(2)
     with a:
         st.markdown("#### Monthly GMV")
-        st.area_chart(
-            S.groupby("month")["order_value"].sum(),
-            color="#22d3ee"
-        )
-
+        chart("monthly","month","gmv","#22d3ee","area")
     with b:
         st.markdown("#### Monthly sales volume")
-        st.bar_chart(
-            S.groupby("month").size(),
-            color="#818cf8"
-        )
-
+        chart("monthly","month","sales_orders","#818cf8")
     st.markdown("#### Regional GMV")
-    st.bar_chart(
-        S.groupby("region")["order_value"].sum().sort_values(
-            ascending=False
-        ),
-        color="#34d399",
-        horizontal=True
-    )
-
+    chart("region","region","gmv","#34d399",horizontal=True)
 with customers:
     st.subheader("Customer Intelligence")
-
-    cnt = S.groupby("customer_id").size()
-    repeat = cnt[cnt > 1].index
-
-    repeat_rate = 100 * (cnt > 1).mean()
-    repeat_gmv = (
-        100 * S[S["customer_id"].isin(repeat)]["order_value"].sum()
-        / gmv if gmv else 0
-    )
-
-    a, b, c = st.columns(3)
-    a.metric("Active Buyers", f"{len(cnt):,}")
-    b.metric("Repeat Buyers", f"{repeat_rate:.1f}%")
-    c.metric("Repeat Buyers GMV", f"{repeat_gmv:.1f}%")
-
+    a,b,c=st.columns(3)
+    metric(a,"Active Buyers","customer","active_buyers",",d")
+    metric(b,"Repeat Buyers","customer","repeat_rate",".1f",suffix="%")
+    metric(c,"Repeat Buyers GMV","customer","repeat_gmv_share",".1f",suffix="%")
     st.markdown("#### Average order value by channel")
-    st.bar_chart(
-        S.groupby("channel")["order_value"].mean(),
-        color="#38bdf8"
-    )
-
+    chart("channel","channel","aov","#38bdf8")
     st.markdown("#### Active buyers by region")
-    st.bar_chart(
-        S.groupby("region")["customer_id"].nunique(),
-        color="#a78bfa",
-        horizontal=True
-    )
-
-with logistics:
-    st.subheader("Delivery Performance & Satisfaction")
-
-    a, b = st.columns(2)
-
-    with a:
-        st.markdown("#### Late delivery rate (%)")
-        st.bar_chart(
-            D.groupby("region")["is_late"].mean() * 100,
-            color="#fb923c",
-            horizontal=True
-        )
-
-    with b:
-        st.markdown("#### Review scores: on time vs late")
-        reviews = pd.crosstab(
-            D["review_score"],
-            D["is_late"],
-            normalize="columns"
-        ).rename(columns={False: "On time", True: "Late"})
-
-        st.bar_chart(reviews, stack=False)
-
-    st.markdown("#### Fulfilment performance by region")
-    st.dataframe(
-        D.groupby(["region", "fulfillment"])["delivery_days"]
-        .mean().unstack().round(2),
-        width="stretch"
-    )
-
-    st.info(
-        "Compare fulfilment methods within regions to avoid "
-        "misleading aggregate comparisons (Simpson's paradox)."
-    )
-
-with risk:
-    st.subheader("Investment Risk Monitor")
-
-    failed = X[~X["is_sale"]]
-    failed_rate = 100 * len(failed) / len(X)
-    value_at_risk = failed["order_value"].sum()
-
-    a, b, c = st.columns(3)
-    a.metric("Failed Orders", f"{len(failed):,}")
-    b.metric("Failure Rate", f"{failed_rate:.2f}%")
-    c.metric("Basket Value at Risk", f"${value_at_risk:,.0f}")
-
-    st.caption(
-        "Known failed-order basket value is not confirmed lost revenue."
-    )
-
-    st.markdown("#### Order status distribution")
-    st.bar_chart(
-        X["order_status"].value_counts(),
-        color="#f59e0b"
-    )
-
-    st.markdown("#### Approval delay and failure risk")
-
-    approval = (
-        X["order_approved_ts"] - X["order_purchase_ts"]
-    ).dt.total_seconds() / 3600
-
-    R = X.assign(
-        approval_group=np.select(
-            [approval.isna(), approval > 48],
-            ["Unknown", "Over 48 hours"],
-            default="48 hours or less"
-        ),
-        failed=~X["is_sale"]
-    )
-
-    st.bar_chart(
-        R.groupby("approval_group")["failed"].mean() * 100,
-        color="#fb7185"
-    )
-
-
-# AI-assisted seller and payment analytics
+    chart("region","region","active_buyers","#a78bfa",horizontal=True)
 with sellers:
     st.subheader("Seller Performance & Concentration")
-
-    I = items[items["order_id"].isin(S["order_id"])]
-
-    seller_gmv = (
-        I.groupby("seller_id")["line_value"]
-        .sum().sort_values(ascending=False)
-    )
-
-    total = seller_gmv.sum()
-    concentration = (
-        100 * seller_gmv.head(10).sum() / total
-        if total else 0
-    )
-
-    a, b, c = st.columns(3)
-    a.metric("Active Sellers", f"{len(seller_gmv):,}")
-    b.metric("Top 10 GMV Share", f"{concentration:.1f}%")
-    c.metric("Seller GMV", f"${total/1e6:.2f}M")
-
-    st.markdown("#### Top 10 sellers by GMV")
-    st.bar_chart(
-        seller_gmv.head(10),
-        horizontal=True,
-        color="#34d399"
-    )
-
-    st.markdown("#### Seller concentration")
-    if total > 0:
-        cumulative = (
-            seller_gmv.cumsum() / total * 100
-        ).reset_index(drop=True)
-        cumulative.index += 1
-        st.line_chart(cumulative, color="#22d3ee")
-
-    st.caption(
-        "GMV attributed to individual seller item lines. "
-        "Seller identifiers are pseudonymous."
-    )
-
+    f=frame("seller")
+    if not f.empty:
+        g=f.set_index("seller_id")["gmv"].sort_values(ascending=False)
+        total=g.sum()
+        a,b,c=st.columns(3)
+        a.metric("Reportable sellers",len(g))
+        b.metric("Top 10 share of reportable GMV",f"{100*g.head(10).sum()/total:.1f}%" if total else "N/A")
+        c.metric("Reportable seller GMV",f"${total:,.2f}")
+        st.bar_chart(g.head(10),horizontal=True,color="#34d399")
+        if total: st.line_chart((g.cumsum()/total*100).reset_index(drop=True),color="#22d3ee")
+    st.caption("Only sellers with at least 10 distinct buyers are included.")
+with logistics:
+    st.subheader("Delivery Performance & Satisfaction")
+    a,b=st.columns(2)
+    with a:
+        st.markdown("#### Late delivery rate (%)")
+        chart("late","region","late_pct","#fb923c",horizontal=True)
+    with b:
+        st.markdown("#### Review scores: on time vs late")
+        f=frame("reviews")
+        if not f.empty:
+            r=f.pivot(index="review_score",columns="is_late",values="review_count").rename(columns={False:"On time",True:"Late"})
+            st.bar_chart(r.div(r.sum()),stack=False)
+    st.markdown("#### Fulfilment performance by region")
+    st.dataframe(frame("fulfillment"))
+    st.info("Compare fulfilment methods within regions to avoid misleading aggregate comparisons (Simpson's paradox).")
 with payments:
     st.subheader("Payment Intelligence")
-
-    P = pay[pay["order_id"].isin(S["order_id"])]
-
-    methods = P.groupby("payment_type").agg(
-        orders=("order_id", "nunique"),
-        payment_value=("payment_value", "sum")
-    )
-
-    a, b, c = st.columns(3)
-    a.metric("Payment Methods", len(methods))
-    b.metric("Recorded Payments",
-             f"${P['payment_value'].sum()/1e6:.2f}M")
-    c.metric("Orders Without Payment",
-             f"{(~S['order_id'].isin(P['order_id'])).sum():,}")
-
-    a, b = st.columns(2)
-
+    a,b,c=st.columns(3)
+    a.metric("Reportable payment methods",len(data["methods"]))
+    metric(b,"Recorded Payments","payment","recorded_payments",",.2f","$")
+    metric(c,"Orders Without Payment","payment","missing",",d")
+    a,b=st.columns(2)
     with a:
         st.markdown("#### Orders by payment method")
-        st.bar_chart(methods["orders"], color="#818cf8")
-
+        chart("methods","payment_type","orders","#818cf8")
     with b:
         st.markdown("#### Recorded payment value")
-        st.bar_chart(
-            methods["payment_value"], color="#22d3ee"
-        )
-
-    st.caption(
-        "Orders using multiple payment methods may appear "
-        "in more than one payment category."
-    )
-
+        chart("methods","payment_type","payment_value","#22d3ee")
+    st.caption("Orders may appear in multiple payment categories.")
     st.markdown("#### BNPL eligibility analysis")
-
-    primary = (
-        P.sort_values("payment_value", ascending=False)
-        .drop_duplicates("order_id")
-        .set_index("order_id")["payment_type"]
-    )
-
-    eligible = S.loc[
-        S["order_value"] >= 150,
-        ["order_id", "order_value"]
-    ].copy()
-
-    eligible["payment_type"] = eligible["order_id"].map(primary)
-    eligible = eligible.dropna(subset=["payment_type"])
-
-    eligible["BNPL"] = np.where(
-        eligible["payment_type"].eq("paiement_en_4"),
-        "BNPL", "Other payment"
-    )
-
-    comparison = eligible.groupby("BNPL").agg(
-        orders=("order_id", "nunique"),
-        AOV=("order_value", "mean")
-    )
-
-    st.dataframe(comparison.round(2))
-
-    st.bar_chart(comparison["AOV"], color="#a78bfa")
-
-    st.info(
-        "The $150 threshold is an eligibility proxy. "
-        "Observed differences do not establish a causal BNPL effect."
-    )
-
-
+    st.dataframe(frame("bnpl"))
+    chart("bnpl","method","aov","#a78bfa")
+    st.info("The $150 threshold is an eligibility proxy, not evidence of causation.")
+with risk:
+    st.subheader("Investment Risk Monitor")
+    a,b,c=st.columns(3)
+    metric(a,"Failed Orders","risk","failed_orders",",d")
+    metric(b,"Failure Rate","risk","failure_rate",".2f",suffix="%")
+    metric(c,"Basket Value at Risk","risk","value_at_risk",",.0f","$")
+    st.caption("Known failed-order basket value is not confirmed lost revenue.")
+    st.markdown("#### Order status distribution")
+    chart("status","order_status","orders","#f59e0b")
+    st.markdown("#### Approval delay and failure risk")
+    chart("approval","approval_group","failure_rate","#fb7185")
 with strategy:
     st.subheader("Investment Committee Recommendations")
     st.caption("Full-dataset recommendations; not recalculated by filters.")

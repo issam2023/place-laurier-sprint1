@@ -321,3 +321,34 @@ Sprint 1 — Data Analyst
 ## AI Disclosure
 
 I used ChatGPT as an AI assistant throughout this project to support code development, debugging, verification, statistical analysis, visualization, and documentation.
+
+## Secure Dashboard Architecture
+
+The dashboard uses a restricted PostgreSQL account
+(laurier_dashboard) and aggregate-only SQL reporting.
+
+- Raw customer and transaction tables are inaccessible
+  to the dashboard account.
+- Protected materialized views accelerate SQL calculations.
+- Interactive filters operate on one dimension at a time.
+- Small customer groups are suppressed where applicable.
+- Database credentials are excluded from Git.
+- Dashboard access requires password authentication.
+- Nine database access-denial tests passed.
+- Optimized aggregate query execution: 1.62 seconds
+  in local testing.
+
+Materialized views require refreshing when source data changes.
+
+### Privacy and Quebec Law 25
+
+Customer location and language preferences are handled
+within the protected database and analytical environment.
+The dashboard receives aggregated results rather than
+customer-level records.
+
+These safeguards reduce privacy risks but do not constitute
+formal Law 25 compliance certification.
+
+The secure dashboard migration and SQL optimization
+were AI-assisted.

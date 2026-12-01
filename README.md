@@ -300,14 +300,6 @@ require further investigation.
 Investment consideration remains conditional on
 additional financial and operational due diligence.
 
-## AI assistance
-
-ChatGPT assisted with code development, debugging,
-statistical interpretation, dashboard design,
-Docker configuration and documentation.
-
-AI-assisted notebook sections are explicitly marked.
-
 ## Project status
 
 - Notebook executed successfully.
@@ -325,3 +317,7 @@ AI-assisted notebook sections are explicitly marked.
 **Abdelhafid Masmi**  
 Vanier College — AI Development Project  
 Sprint 1 — Data Analyst
+
+## AI Disclosure
+
+I used ChatGPT as an AI assistant throughout this project to support code development, debugging, verification, statistical analysis, visualization, and documentation.

@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import sys
-import os
-import hmac
 from pathlib import Path
 
 import numpy as np
@@ -14,27 +12,6 @@ sys.path.insert(0, str(ROOT))
 from sqlalchemy import create_engine, text
 
 st.set_page_config(page_title="Place Laurier — due diligence", layout="wide")
-
-# AI-assisted dashboard access control
-password = os.environ.get("DASHBOARD_PASSWORD")
-
-if not password:
-    st.error("Dashboard access is not configured.")
-    st.stop()
-
-if not st.session_state.get("authenticated", False):
-    st.title("Place Laurier — Secure Access")
-    with st.form("login"):
-        entered = st.text_input("Password", type="password")
-        if st.form_submit_button("Sign in"):
-            if hmac.compare_digest(entered.encode(), password.encode()):
-                st.session_state["authenticated"] = True
-                st.rerun()
-            else:
-                st.error("Incorrect password.")
-    st.stop()
-
-
 
 # AI-assisted dashboard design and interactive analysis.
 
